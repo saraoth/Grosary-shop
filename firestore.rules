@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Products: Publicly readable, admin only writes
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidProduct(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() && isValidProduct(request.resource.data) && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // 2. Orders: Public creation, admin only read/manage
+    match /orders/{orderId} {
+      allow create: if isValidOrder(request.resource.data) && request.resource.data.status == 'pending' && request.resource.data.createdAt == request.time;
+      allow get: if isAdmin();
+      allow list: if isAdmin();
+      allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    // 3. Admins: Only readable by the admin themselves
+    match /admins/{adminId} {
+      allow read: if request.auth != null && request.auth.uid == adminId;
+      allow write: if false; // Managed via Firebase Console
+    }
+
+    // 4. Promotions: Publicly readable, admin managed
+    match /promotions/{promoId} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidPromotion(request.resource.data);
+    }
+
+    // 5. Global Deny-All (Catch-all)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) || 
+        (request.auth.token.email == 'teachersarahothman2411@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidProduct(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100
+          && data.price is number && data.price > 0
+          && data.category in ['vegetables', 'fruits']
+          && data.imageUrl is string && data.imageUrl.size() > 0
+          && data.quantity is int && data.quantity >= 0;
+    }
+
+    function isValidPromotion(data) {
+      return data.title is string && data.title.size() > 0 && data.title.size() <= 200
+          && data.type in ['banner', 'coupon']
+          && data.isActive is bool
+          && (data.type == 'banner' ? (data.subtitle is string && data.imageUrl is string) : true)
+          && (data.type == 'coupon' ? (data.code is string && data.code.size() > 0 && data.discount is int && data.discount > 0 && data.discount <= 100) : true);
+    }
+
+    function isValidOrder(data) {
+      return data.customerName is string && data.customerName.size() > 0
+          && data.phone is string && data.phone.size() >= 8
+          && data.address is string && data.address.size() > 0
+          && data.items is list && data.items.size() > 0
+          && data.totalAmount is number && data.totalAmount >= 0
+          && data.status in ['pending', 'confirmed', 'delivered'];
+    }
+  }
+}
